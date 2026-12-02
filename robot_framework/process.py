@@ -113,9 +113,9 @@ def process(orchestrator_connection: OrchestratorConnection, queue_element: Queu
     # Fetch. A tilladelse enters kassen when its Workflow is "Ansøgning
     # godkendt" in the udeservering department — every type, specials too.
     # Once in kassen it stays, whatever happens to the status in Deskpro, and
-    # its data (slutdato, m2, …) keeps flowing to the Ny lines. So tilladelser
-    # already in kassen that still matter, but are no longer godkendt, are
-    # fetched one by one. Kassen warns about the changed status.
+    # its data (start- and slutdato, m2, CVR, …) keeps following Deskpro. So
+    # every tilladelse in kassen that is no longer godkendt is fetched one by
+    # one (kassen_ids_to_follow). Kassen warns about the changed status.
     #
     # One query per ticket status (like sandbox.py): an approved tilladelse is
     # often a resolved or archived ticket.
@@ -374,32 +374,20 @@ def fetch_ticket(orchestrator_connection, base_url: str, headers: dict, ticket_i
 
 
 def kassen_ids_to_follow(cursor) -> list[int]:
-    """Tilladelser already in kassen that still matter: active (no slutdato,
-    or one last month or later — the next billing run still invoices last
-    month), with lines waiting for the billing robot, or that kassen still
-    has as "Ansøgning godkendt".
+    """Every tilladelse already in kassen. The godkendt query finds those
+    still "Ansøgning godkendt" in Deskpro; the rest are read one by one, so
+    a change in Deskpro always reaches kassen, also on a tilladelse that has
+    ended or left godkendt.
 
-    The last ones are there for kassen's warning "slutdatoen er passeret, men
-    sagen står stadig som Ansøgning godkendt": when the sagsbehandler then
-    sets the case to opsagt, it drops out of the godkendt query, and without
-    this kassen would never hear of it and warn for ever. Each is fetched
-    once: after that kassen has the new status, and it isn't followed any
-    more. Ended tilladelser with every month invoiced and a status that has
-    left godkendt have nothing left to update."""
-    cursor.execute(
-        """
-        SELECT u.Id
-        FROM dbo.BrugAarhus_Udeservering u
-        WHERE u.GaeldendeTilOgMed IS NULL
-           OR u.GaeldendeTilOgMed >= DATEADD(month, -1, DATEFROMPARTS(YEAR(GETDATE()), MONTH(GETDATE()), 1))
-           OR u.WorkflowOptionId = ?
-           OR EXISTS (
-                SELECT 1 FROM dbo.BrugAarhus_Udeservering_Fakturalinjer f
-                WHERE f.DeskproID = u.Id AND f.FakturaStatus = 'TilFakturering'
-           );
-        """,
-        OPT_WORKFLOW_GODKENDT,
-    )
+    It used to follow only the ones that "still mattered" (active, lines
+    waiting, still godkendt in kassen), but an ended, opsagt tilladelse is
+    still edited: a startdato moved back is billed backwards, a slutdato
+    moved on bills more months, and sagsbehandlere clean up old cases. Boule
+    (28054) was opsagt and ended in September; its startdato was changed on
+    2 December and kassen never saw it, and Il Locale's (18906) opsigelse
+    the day before. It costs one request per tilladelse that is no longer
+    godkendt in Deskpro."""
+    cursor.execute("SELECT Id FROM dbo.BrugAarhus_Udeservering")
     return [int(r.Id) for r in cursor.fetchall()]
 
 

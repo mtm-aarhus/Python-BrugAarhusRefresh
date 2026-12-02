@@ -1,6 +1,6 @@
 """Which tilladelser in kassen the sync reads again one by one
-(kassen_ids_to_follow). The query is SQL Server's, so the test checks what
-it asks for, not its result."""
+(kassen_ids_to_follow): all of them, so a change in Deskpro always reaches
+kassen. The query is SQL Server's, so the test checks what it asks for."""
 import sys
 import types
 import unittest
@@ -28,24 +28,15 @@ class Cursor:
 
 
 class Foelg(unittest.TestCase):
-    def test_afsluttede_som_kassen_stadig_har_som_godkendt_laeses_igen(self):
-        # Il Locale (18906): slutdato 30-09-2026, set to "Ansøgning opsagt" in
-        # Deskpro 1 December. It's no longer in the godkendt query, so the
-        # sync must read it by itself, or kassen warns "står stadig som
-        # Ansøgning godkendt" for ever.
-        cur = Cursor([18906])
-        self.assertEqual(process.kassen_ids_to_follow(cur), [18906])
+    def test_alle_tilladelser_i_kassen_laeses_igen(self):
+        # Boule (28054): opsagt, ended in September, startdato changed in
+        # December. Il Locale (18906): set to opsagt after its slutdato. Both
+        # were left out before, and kassen never saw the change.
+        cur = Cursor([28054, 18906, 40001])
+        self.assertEqual(process.kassen_ids_to_follow(cur), [28054, 18906, 40001])
         sql, params = cur.kald[0]
-        self.assertIn("u.WorkflowOptionId = ?", sql)
-        self.assertEqual(params, (process.OPT_WORKFLOW_GODKENDT,))
-
-    def test_de_andre_grunde_er_der_stadig(self):
-        cur = Cursor([])
-        process.kassen_ids_to_follow(cur)
-        sql = cur.kald[0][0]
-        self.assertIn("u.GaeldendeTilOgMed IS NULL", sql)
-        self.assertIn("DATEADD(month, -1", sql)
-        self.assertIn("FakturaStatus = 'TilFakturering'", sql)
+        self.assertNotIn("WHERE", sql.upper())
+        self.assertEqual(params, ())
 
 
 if __name__ == "__main__":
